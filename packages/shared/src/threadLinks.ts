@@ -6,8 +6,9 @@ export const THREAD_LINK_PROTOCOL = "t3-thread";
 const V1_PREFIX = `${THREAD_LINK_PROTOCOL}://v1/`;
 const V2_PREFIX = `${THREAD_LINK_PROTOCOL}://v2/`;
 // Code comes first in the alternation so a link written inside a code span or fence is skipped.
+// A bare URI (no angle brackets, no label) is last so authored links match their own groups first.
 const THREAD_LINK_OUTSIDE_CODE =
-  /(?<fence>(`{3,}|~{3,})[\s\S]*?(?:\2|$))|(?<span>(`+)[^\n]*?\4)|\[(?<label>[^\]\n]*)\]\((?<href>t3-thread:\/\/v[12]\/[^\s)]+)\)|<(?<autolink>t3-thread:\/\/v[12]\/[^\s<>]+)>/g;
+  /(?<fence>(`{3,}|~{3,})[\s\S]*?(?:\2|$))|(?<span>(`+)[^\n]*?\4)|\[(?<label>[^\]\n]*)\]\((?<href>t3-thread:\/\/v[12]\/[^\s)]+)\)|<(?<autolink>t3-thread:\/\/v[12]\/[^\s<>]+)>|(?<bare>(?<!["'=])t3-thread:\/\/v[12]\/[^\s<>()[\]`"']+)/g;
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
@@ -98,7 +99,7 @@ export function threadLinkRefs(
 ): ReadonlyArray<ScopedThreadRef> {
   const refs = new Map<string, ScopedThreadRef>();
   for (const match of markdown.matchAll(THREAD_LINK_OUTSIDE_CODE)) {
-    const href = match.groups?.href ?? match.groups?.autolink;
+    const href = match.groups?.href ?? match.groups?.autolink ?? match.groups?.bare;
     const link = href === undefined ? null : parseThreadLinkHref(href);
     if (link === null) continue;
     for (const ref of threadLinkCandidates(link, messageEnvironmentId)) {
@@ -128,9 +129,19 @@ export function relabelThreadLinks(
 ): string {
   if (!hasThreadLinks(markdown)) return markdown;
   return markdown.replace(THREAD_LINK_OUTSIDE_CODE, (source, ...args) => {
-    const groups = args.at(-1) as { href?: string; autolink?: string; label?: string };
-    const href = groups.href ?? groups.autolink;
+    const groups = args.at(-1) as {
+      href?: string;
+      autolink?: string;
+      bare?: string;
+      label?: string;
+    };
+    // A bare URI in prose can end in sentence punctuation, which stays outside the link.
+    const href =
+      groups.href ??
+      groups.autolink ??
+      (groups.bare !== undefined ? groups.bare.replace(/[,.;:!?…]+$/, "") : undefined);
     if (href === undefined) return source;
+    const trailing = groups.bare !== undefined ? source.slice(href.length) : "";
     const written = parseThreadLinkHref(href);
     if (written === null) return source;
     const environmentId = written.environmentId ?? messageEnvironmentId;
@@ -144,11 +155,15 @@ export function relabelThreadLinks(
     const current = title({ environmentId, threadId });
     if (current === undefined) {
       if (groups.href !== undefined && written.environmentId === null) return source;
-      return groups.label?.trim() || unknownThreadLinkLabel(written, messageEnvironmentId);
+      return (
+        (groups.label?.trim() || unknownThreadLinkLabel(written, messageEnvironmentId)) + trailing
+      );
     }
-    return formatThreadLink(
-      { environmentId: written.environmentId, threadId },
-      current.trim() || groups.label || threadId,
+    return (
+      formatThreadLink(
+        { environmentId: written.environmentId, threadId },
+        current.trim() || groups.label || threadId,
+      ) + trailing
     );
   });
 }

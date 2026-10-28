@@ -14,7 +14,10 @@ const ref = (environmentId: string, threadId = "chat-1") => ({
   environmentId: EnvironmentId.make(environmentId),
   threadId: ThreadId.make(threadId),
 });
-const v1 = (threadId: string) => ({ environmentId: null, threadId: ThreadId.make(threadId) });
+const v1 = (threadId: string) => ({
+  environmentId: null,
+  threadId: ThreadId.make(threadId),
+});
 const local = EnvironmentId.make("local");
 const titlesIn =
   (titles: Record<string, Record<string, string>>) =>
@@ -77,7 +80,9 @@ describe("thread links", () => {
   });
 
   it("resolves a percent-encoded id when the id as written names no thread", () => {
-    const title = titlesIn({ local: { "thread:project:1": "Decoded", "provider%3A1": "Literal" } });
+    const title = titlesIn({
+      local: { "thread:project:1": "Decoded", "provider%3A1": "Literal" },
+    });
     expect(
       relabelThreadLinks(
         "[a](t3-thread://v1/thread%3Aproject%3A1) [b](t3-thread://v1/provider%3A1)",
@@ -100,6 +105,31 @@ describe("thread links", () => {
         title,
       ),
     ).toBe("[There](t3-thread://v2/there/t1) and [Here](t3-thread://v2/local/t1)");
+  });
+
+  it("lifts a bare URI in prose into a labeled link, keeping its sentence punctuation", () => {
+    const title = titlesIn({ local: { t1: "Convert the controller" } });
+    expect(
+      relabelThreadLinks("Task first: t3-thread://v2/local/t1. Then the rest.", local, title),
+    ).toBe("Task first: [Convert the controller](t3-thread://v2/local/t1). Then the rest.");
+    expect(threadLinkRefs("Also t3-thread://v2/local/t2 alone", local)).toEqual([
+      ref("local", "t2"),
+    ]);
+  });
+
+  it("labels a bare URI it cannot resolve instead of leaving it raw", () => {
+    expect(
+      relabelThreadLinks(
+        "Started t3-thread://v2/there/t1 and t3-thread://v2/local/t2",
+        local,
+        () => undefined,
+      ),
+    ).toBe("Started Thread on another machine and Thread no longer available");
+  });
+
+  it("leaves a bare URI inside an HTML attribute alone", () => {
+    const markdown = `<a href="t3-thread://v2/local/t1">label</a>`;
+    expect(relabelThreadLinks(markdown, local, () => "New")).toBe(markdown);
   });
 
   it("turns a v2 link it cannot resolve into plain text, never the raw link", () => {
