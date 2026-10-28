@@ -247,6 +247,32 @@ it.effect.skipIf(!symlinksSupported)(
     }).pipe(Effect.scoped, Effect.provide(layerGitCaptureContract)),
 );
 
+it.effect("checkpoint capture excludes credential-shaped files", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-secrets-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* fileSystem.writeFileString(path.join(cwd, "secrets.local.json"), "{}\n");
+    yield* fileSystem.writeFileString(path.join(cwd, ".env.production"), "KEY=1\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "server.pem"), "key\n");
+    yield* fileSystem.writeFileString(path.join(cwd, ".npmrc"), "token=1\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "notes.txt"), "keep me\n");
+
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+    assert.notStrictEqual((yield* git(["ls-tree", checkpointRef, "--", "notes.txt"])).stdout, "");
+    for (const secret of ["secrets.local.json", ".env.production", "server.pem", ".npmrc"]) {
+      assert.strictEqual(
+        (yield* git(["ls-tree", checkpointRef, "--", secret])).stdout,
+        "",
+        `${secret} should not be captured`,
+      );
+    }
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("checkpoint capture keeps the shared index a split index still uses", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

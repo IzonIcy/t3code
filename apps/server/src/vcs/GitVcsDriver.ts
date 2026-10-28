@@ -433,6 +433,20 @@ export class GitVcsDriver extends Context.Service<
 const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const CHECKPOINT_RECOVERY_MAX_CANDIDATES = 64;
 const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
+// Never checkpoint credential-shaped files; staging them writes their bytes into git objects.
+const CHECKPOINT_EXCLUDED_PATHS = [
+  "secrets.local.json",
+  ".env",
+  ".env.*",
+  "*.env",
+  "*.pem",
+  "*.key",
+  "id_rsa*",
+  "*credentials*",
+  ".npmrc",
+  ".netrc",
+  "service-account*.json",
+].map((pattern) => `:(exclude,glob)**/${pattern}`);
 const GIT_CHECK_IGNORE_MAX_STDIN_BYTES = 256 * 1024;
 const WORKSPACE_GIT_HARDENED_CONFIG_ARGS = [
   "-c",
@@ -1055,7 +1069,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ],
             env: commitEnv,
           });
-        yield* stageFiles([]).pipe(
+        yield* stageFiles(CHECKPOINT_EXCLUDED_PATHS).pipe(
           Effect.catchTags({
             VcsProcessExitError: (error) =>
               Effect.gen(function* () {
