@@ -22,6 +22,7 @@ import { parseOAuthScope } from "@t3tools/shared/oauthScope";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
@@ -197,13 +198,29 @@ export const failEnvironmentInternal =
     return yield* new EnvironmentInternalError({ code: "internal_error", reason, traceId });
   });
 
-const appendSessionCookie = (cookieName: string, token: string, expiresAt: DateTime.DateTime) =>
+// A Secure cookie is only accepted over TLS, so the attribute must reflect how this request
+// arrived: through a proxy reporting x-forwarded-proto, or directly over https.
+const isSecureRequest = (request: HttpServerRequest.HttpServerRequest): boolean => {
+  const forwardedProto = request.headers["x-forwarded-proto"]?.split(",", 1)[0]?.trim();
+  if (forwardedProto !== undefined) return forwardedProto === "https";
+  const url = HttpServerRequest.toURL(request);
+  if (Option.isSome(url) && url.value.protocol === "https:") return true;
+  return request.source instanceof Request && new URL(request.source.url).protocol === "https:";
+};
+
+const appendSessionCookie = (
+  cookieName: string,
+  token: string,
+  expiresAt: DateTime.DateTime,
+  secure: boolean,
+) =>
   Effect.fromResult(
     Cookies.set(Cookies.empty, cookieName, token, {
       expires: DateTime.toDate(expiresAt),
       httpOnly: true,
       path: "/",
       sameSite: "lax",
+      secure,
     }),
   ).pipe(
     Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")),
@@ -283,7 +300,12 @@ export const layer = HttpApiBuilder.group(
               result.sessionMethod === "browser-session-cookie" &&
               result.expiresAt
             ) {
-              yield* appendSessionCookie(sessions.cookieName, credential.token, result.expiresAt);
+              yield* appendSessionCookie(
+                sessions.cookieName,
+                credential.token,
+                result.expiresAt,
+                isSecureRequest(request),
+              );
               yield* appendCredentialResponseHeaders;
             }
             return result;
@@ -313,12 +335,14 @@ export const layer = HttpApiBuilder.group(
                 : undefined,
             );
             const cookieName = result.cookieName ?? sessions.cookieName;
+            const secure = isSecureRequest(request);
             const selectedCookie = yield* Effect.fromResult(
               Cookies.set(Cookies.empty, cookieName, result.sessionToken, {
                 expires: DateTime.toDate(result.response.expiresAt),
                 httpOnly: true,
                 path: "/",
                 sameSite: "lax",
+                secure,
               }),
             ).pipe(Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")));
             const sessionCookies = result.expireNormalCookie
@@ -327,6 +351,7 @@ export const layer = HttpApiBuilder.group(
                     httpOnly: true,
                     path: "/",
                     sameSite: "lax",
+                    secure,
                   }),
                 ).pipe(Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")))
               : selectedCookie;

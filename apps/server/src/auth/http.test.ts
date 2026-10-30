@@ -155,3 +155,60 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
     );
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect("marks browser session cookies Secure only over TLS", () =>
+  Effect.gen(function* () {
+    const crypto = yield* Crypto.Crypto;
+    const unusedSecretStore = ServerSecretStore.ServerSecretStore.of({
+      get: () => Effect.succeedNone,
+      set: () => Effect.void,
+      create: () => Effect.void,
+      getOrCreateRandom: () => Effect.die("Not used by these routes."),
+      remove: () => Effect.void,
+    });
+    const requestContext = Context.make(Crypto.Crypto, crypto).pipe(
+      Context.add(ServerSecretStore.ServerSecretStore, unusedSecretStore),
+    );
+    return yield* Effect.acquireUseRelease(
+      Effect.sync(() => HttpRouter.toWebHandler(layerRoutes, { disableLogger: true })),
+      (web) =>
+        Effect.tryPromise(async () => {
+          const tlsResponse = await web.handler(
+            postJson(
+              "/api/auth/browser-session",
+              { credential: DEV_TOKEN },
+              { "x-forwarded-proto": "https" },
+            ),
+            requestContext,
+          );
+          expect(tlsResponse.status).toBe(200);
+          for (const cookie of tlsResponse.headers.getSetCookie()) {
+            expect(cookie).toContain("Secure");
+          }
+
+          const plainResponse = await web.handler(
+            postJson("/api/auth/browser-session", { credential: DEV_TOKEN }),
+            requestContext,
+          );
+          expect(plainResponse.status).toBe(200);
+          for (const cookie of plainResponse.headers.getSetCookie()) {
+            expect(cookie).not.toContain("Secure");
+          }
+
+          const urlTlsResponse = await web.handler(
+            new Request("https://127.0.0.1/api/auth/browser-session", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: encodeJson({ credential: DEV_TOKEN }),
+            }),
+            requestContext,
+          );
+          expect(urlTlsResponse.status).toBe(200);
+          for (const cookie of urlTlsResponse.headers.getSetCookie()) {
+            expect(cookie).toContain("Secure");
+          }
+        }),
+      (web) => Effect.promise(() => web.dispose()),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
