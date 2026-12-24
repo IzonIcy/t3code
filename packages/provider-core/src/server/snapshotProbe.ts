@@ -187,9 +187,12 @@ export const spawnAndCollect = Effect.fn("snapshotProbe.spawnAndCollect")(functi
   return result;
 }, Effect.scoped);
 
+// A CLI that forces color wraps its version in SGR escapes, which hide the digits from the regex.
+const ANSI_ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/g;
+
 export function parseGenericCliVersion(output: string): string | null {
   // Consume v before the digits; v2 has no internal word boundary.
-  const match = output.match(/\bv?(\d+\.\d+\.\d+)\b/);
+  const match = output.replace(ANSI_ESCAPE, "").match(/\bv?(\d+\.\d+\.\d+)\b/);
   return match?.[1] ?? null;
 }
 

@@ -63,6 +63,14 @@ describe("parseGenericCliVersion", () => {
     expect(parseGenericCliVersion("opencode v2.0.3")).toBe("2.0.3");
     expect(parseGenericCliVersion("v22.19.0")).toBe("22.19.0");
   });
+
+  it("parses a version wrapped in ANSI color escapes", () => {
+    expect(
+      parseGenericCliVersion(
+        "\u001b[1mopencode\u001b[0m \u001b[2mv\u001b[0m\u001b[1m2.6.7\u001b[0m",
+      ),
+    ).toBe("2.6.7");
+  });
 });
 
 describe("ProviderCommandNotFoundError", () => {
