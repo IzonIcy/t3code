@@ -881,4 +881,28 @@ it.layer(layerUpdate)("OpenCodeDriver updates", (it) => {
         assert.include(serverStarts, "start", "the OpenCode 2 adapter starts its server");
       }),
   );
+
+  it.effect(
+    "fails the session open when the runtime probe fails instead of using the 1.x adapter",
+    () =>
+      Effect.gen(function* () {
+        versionOutput.current = undefined;
+        const instance = yield* create({}, noHttp);
+        yield* Effect.yieldNow;
+        yield* instance.snapshot.refresh.pipe(Effect.ignore);
+        serverStarts.length = 0;
+        const error = yield* Effect.flip(
+          instance.orchestrationAdapter
+            .openSession({
+              threadId: ThreadId.make("thread-probe-failed"),
+              providerSessionId: ProviderSessionId.make("session-probe-failed"),
+              modelSelection: { instanceId: instance.instanceId, model: "opencode/big-pickle" },
+              runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+            })
+            .pipe(Effect.scoped),
+        );
+        assert.strictEqual(error._tag, "ProviderAdapterOpenSessionError");
+        assert.deepStrictEqual(serverStarts, [], "a failed probe must not reach the 1.x adapter");
+      }),
+  );
 });

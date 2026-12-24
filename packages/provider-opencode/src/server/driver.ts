@@ -1,4 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
@@ -36,7 +37,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import type * as OpenCodeAdapter from "./adapter.ts";
 import { OpenCode2ProviderCapabilities, OpenCodeProviderCapabilities } from "./capabilities.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
@@ -151,12 +152,12 @@ type OpenCodeRuntimeProbe = Effect.Success<
   ReturnType<typeof makeOpenCodeRuntimeProbe<OpenCodeRuntime.OpenCodeRuntimeError>>
 >;
 
-function byOpenCodeRuntime<A, E, R, PE>(
-  probed: Effect.Effect<ProbedOpenCode | undefined, PE>,
+// A failed probe is not a 1.x server: surface it instead of guessing the legacy protocol.
+function byOpenCodeRuntime<A, E, R>(
+  probed: Effect.Effect<ProbedOpenCode | undefined, E>,
   paths: { readonly v1: Effect.Effect<A, E, R>; readonly v2: Effect.Effect<A, E, R> },
 ): Effect.Effect<A, E, R> {
   return probed.pipe(
-    Effect.orElseSucceed(() => undefined),
     Effect.flatMap((result) => (result?.generation === "v2" ? paths.v2 : paths.v1)),
   );
 }
@@ -207,7 +208,21 @@ function selectOpenCodeRuntimeAdapter(input: {
     planSelectionTransition: (transition) =>
       Effect.flatMap(hot, (adapter) => adapter.planSelectionTransition(transition)),
     openSession: (session) =>
-      Effect.flatMap(pick(input.resolve), (adapter) => adapter.openSession(session)),
+      Effect.flatMap(
+        pick(
+          input.resolve.pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterOpenSessionError({
+                  driver: DRIVER_KIND,
+                  providerSessionId: session.providerSessionId,
+                  cause,
+                }),
+            ),
+          ),
+        ),
+        (adapter) => adapter.openSession(session),
+      ),
   };
 }
 
@@ -216,34 +231,44 @@ function selectOpenCodeRuntimeTextGeneration(
   v1: ProviderTextGeneration,
   v2: ProviderTextGeneration,
 ): ProviderTextGeneration {
+  const resolved = resolve.pipe(
+    Effect.mapError(
+      (cause) =>
+        new TextGenerationError({
+          operation: "resolveOpenCodeRuntime",
+          detail: cause.detail,
+          cause,
+        }),
+    ),
+  );
   return {
     generateCommitMessage: (input) =>
-      byOpenCodeRuntime(resolve, {
+      byOpenCodeRuntime(resolved, {
         v1: v1.generateCommitMessage(input),
         v2: v2.generateCommitMessage(input),
       }),
     generatePrContent: (input) =>
-      byOpenCodeRuntime(resolve, {
+      byOpenCodeRuntime(resolved, {
         v1: v1.generatePrContent(input),
         v2: v2.generatePrContent(input),
       }),
     generateBranchName: (input) =>
-      byOpenCodeRuntime(resolve, {
+      byOpenCodeRuntime(resolved, {
         v1: v1.generateBranchName(input),
         v2: v2.generateBranchName(input),
       }),
     generateThreadTitle: (input) =>
-      byOpenCodeRuntime(resolve, {
+      byOpenCodeRuntime(resolved, {
         v1: v1.generateThreadTitle(input),
         v2: v2.generateThreadTitle(input),
       }),
     generateReviewGuide: (input) =>
-      byOpenCodeRuntime(resolve, {
+      byOpenCodeRuntime(resolved, {
         v1: v1.generateReviewGuide(input),
         v2: v2.generateReviewGuide(input),
       }),
     generateTranscriptionPostProcessing: (input) =>
-      byOpenCodeRuntime(resolve, {
+      byOpenCodeRuntime(resolved, {
         v1: v1.generateTranscriptionPostProcessing(input),
         v2: v2.generateTranscriptionPostProcessing(input),
       }),
